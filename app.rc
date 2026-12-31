@@ -1,0 +1,75 @@
+1 24 "app.manifest"
+100 ICON "Crystal/filesystems-folder_blue.ico"
+101 ICON "Crystal/actions-back.ico"
+102 ICON "Crystal/actions-forward.ico"
+103 ICON "Crystal/actions-up.ico"
+104 ICON "Crystal/actions-gohome.ico"
+105 ICON "Crystal/actions-reload.ico"
+106 ICON "Crystal/apps-kcontrol.ico"
+107 ICON "Crystal/actions-bookmark_add.ico"
+108 ICON "Crystal/apps-xeyes.ico"
+109 ICON "Crystal/actions-view_right.ico"
+110 ICON "Crystal/actions-view_detailed.ico"
+111 ICON "Crystal/apps-harddrive.ico"
+112 ICON "Crystal/mimetypes-txt.ico"
+113 ICON "Crystal/mimetypes-image.ico"
+114 ICON "Crystal/mimetypes-sound.ico"
+115 ICON "Crystal/mimetypes-video.ico"
+116 ICON "Crystal/mimetypes-pdf.ico"
+117 ICON "Crystal/mimetypes-zip.ico"
+118 ICON "Crystal/filesystems-exec.ico"
+119 ICON "Crystal/mimetypes-wordprocessing.ico"
+120 ICON "Crystal/mimetypes-spreadsheet_document.ico"
+121 ICON "Crystal/mimetypes-shellscript.ico"
+122 ICON "Crystal/mimetypes-unknown.ico"
+123 ICON "Crystal/filesystems-folder_inbox.ico"
+124 ICON "Crystal/filesystems-folder_images.ico"
+125 ICON "Crystal/filesystems-folder_documents.ico"
+126 ICON "Crystal/filesystems-desktop.ico"
+127 ICON "Crystal/actions-view_icon.ico"
+128 ICON "Crystal/actions-filefind.ico"
+129 ICON "Crystal/apps-background.ico"
+130 ICON "Tree.ico"
+131 ICON "Crystal/apps-terminal.ico"
+
+#include <windows.h>
+#include <commctrl.h>
+401 DIALOGEX 0,0,448,285
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME
+CAPTION "AI Slop FM   |   Buscar arquivos"
+FONT 9,"Segoe UI"
+BEGIN
+ LTEXT "Nome ou parte do nome",-1,10,8,150,10
+ LTEXT "Extensões",-1,176,8,90,10
+ LTEXT "Tipo",-1,276,8,90,10
+ EDITTEXT 501,10,20,160,15,ES_AUTOHSCROLL
+ EDITTEXT 502,176,20,94,15,ES_AUTOHSCROLL
+ COMBOBOX 503,276,20,100,145,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ DEFPUSHBUTTON "Buscar",IDOK,382,19,56,17
+ COMBOBOX 504,10,41,160,56,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ LTEXT "Ex.: jpg, png ou *.mp4", -1,176,43,186,12
+ CONTROL "",505,"SysListView32",WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,10,62,428,183
+ LTEXT "Escolha os filtros e clique em Buscar.",506,10,254,241,22
+ PUSHBUTTON "Mostrar na pasta",507,257,254,105,19
+ PUSHBUTTON "Fechar",IDCANCEL,368,254,70,19
+END
+402 DIALOGEX 0,0,452,287
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME
+CAPTION "AI Slop FM   |   Renomear em lote"
+FONT 9,"Segoe UI"
+BEGIN
+ COMBOBOX 601,10,9,174,160,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ COMBOBOX 602,190,9,156,70,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ LTEXT "Texto",603,10,31,160,11
+ LTEXT "Texto",604,193,31,160,11
+ EDITTEXT 605,10,44,176,15,ES_AUTOHSCROLL
+ EDITTEXT 606,193,44,150,15,ES_AUTOHSCROLL
+ LTEXT "Início",607,350,31,42,11
+ EDITTEXT 608,350,44,43,15,ES_NUMBER
+ LTEXT "Dígitos",609,400,31,42,11
+ EDITTEXT 610,400,44,42,15,ES_NUMBER
+ CONTROL "",611,"SysListView32",WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_OWNERDATA,10,68,432,179
+ LTEXT "",612,10,254,275,25
+ DEFPUSHBUTTON "Renomear",IDOK,291,255,76,19
+ PUSHBUTTON "Cancelar",IDCANCEL,373,255,69,19
+END

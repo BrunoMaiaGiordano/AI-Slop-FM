@@ -1,0 +1,79 @@
+﻿AI Slop FM 0.3 Crystal | Windows x64 | versão de teste
+
+Extraia o ZIP em uma pasta gravável e abra AI_Slop_FM.exe. O executável é independente. Para levar os favoritos e as opções para outro computador, copie também AI_Slop_FM.dat, criado junto ao programa na primeira alteração. Os caminhos dos favoritos são absolutos e podem mudar entre computadores. O aplicativo não instala componentes nem se registra como gerenciador padrão.
+
+A casinha mostra as unidades de Este Computador. A engrenagem abre o Painel de Controle do Windows. Digite um caminho de pasta na barra e pressione Enter. Também é possível passar uma pasta como primeiro argumento pelo CMD.
+
+Abas
+O botão + e Ctrl+T abrem a pasta atual em outra aba. Use Ctrl e duplo clique sobre uma pasta para abri-la em outra aba. A faixa aparece quando há duas ou mais abas. Cada uma tem seu próprio histórico e seleção. As abas duram até fechar o programa.
+Ctrl+Tab e Ctrl+Shift+Tab alternam as abas. Ctrl+W fecha a atual se houver outra aberta. Também é possível clicar no × ou usar o botão central sobre uma aba.
+
+Árvore
+O ícone da árvore e F9 mostram ou ocultam as pastas à esquerda. A árvore começa oculta. As subpastas são enumeradas ao expandir. F5 atualiza e Ctrl+H alterna os ocultos.
+
+Busca
+Clique na lupa ou pressione Ctrl+F. Combine parte do nome, uma lista de extensões (por exemplo jpg, png ou *.mp4) e um tipo. Campos vazios não restringem a busca. Selecione a pasta e subpastas ou todos os discos fixos. A partir de Este Computador, a busca abrange os discos fixos. A busca ignora diretórios de redirecionamento e pastas inacessíveis e para em 20.000 resultados. A opção de ocultos também se aplica à busca. Use Parar para interromper. Dê duplo clique em um resultado ou clique em Mostrar na pasta para localizá-lo e ver a prévia disponível.
+
+Renomeação em lote
+Selecione dois ou mais itens na mesma pasta e pressione F2. Também há Renomear em lote no menu de contexto. Selecione a operação e a parte do nome que deseja alterar. A extensão fica preservada por padrão.
+• Numerar usa a ordem da lista, prefixo, sufixo, número inicial e quantidade mínima de dígitos. Foto_ com início 1 e três dígitos gera Foto_001.jpg para um JPEG.
+• Localizar e substituir distingue maiúsculas e minúsculas. Deixe o segundo campo em branco para apagar o trecho.
+• Também há prefixo e sufixo, conversão para minúsculas ou maiúsculas, remoção por posição e quantidade e inserção por posição. A primeira posição é 1.
+Confira as colunas Nome atual, Novo nome e Situação antes de confirmar. Nomes inválidos, repetidos ou já ocupados impedem a execução. Não há troca circular de nomes. Alterar a extensão não converte o arquivo. Em caso de falha durante o lote, o aplicativo tenta reverter as mudanças anteriores. Essa reversão pode falhar. Não há desfazer para uma operação concluída. Teste com cópias antes de usar em originais.
+
+Tema e fundo
+As barras são escuras. O fundo da lista de arquivos é cinza claro por padrão. Clique no ícone de paisagem na barra superior para escolher uma imagem local, ajustar a intensidade ou voltar ao fundo liso. O mesmo fundo vale para todas as pastas. AI_Slop_FM.fundo guarda apenas o caminho e a intensidade. Se mover a imagem ou mudar de computador, escolha a imagem de novo.
+
+Miniaturas e prévias
+Na grade, fotos e vídeos recebem miniaturas em segundo plano. Um símbolo de reprodução identifica os vídeos. A prévia de vídeo é um quadro estático. O painel lateral mostra uma imagem maior do item selecionado. O programa pede as miniaturas ao Windows e tenta também o Windows Imaging Component para fotos. Os formatos suportados dependem dos codecs e provedores instalados. Se não houver miniatura, permanece o ícone Crystal. A grade não baixa arquivos marcados como somente online. O painel de texto lê os primeiros 4 KiB. A lista em detalhes usa ícones pequenos. As extensões ficam visíveis.
+
+Terminal
+Abra uma pasta ou unidade e clique no ícone de terminal na barra ou use o botão direito sobre um espaço vazio na pasta. Escolha CMD ou Windows PowerShell. Em caminhos de rede, o CMD tenta usar pushd. Em Este Computador, entre primeiro em uma unidade.
+
+Ctrl+Shift+C               Abrir CMD aqui
+Ctrl+Shift+P               Abrir Windows PowerShell aqui
+Alt+esquerda ou direita    Voltar ou avançar
+Alt+seta para cima         Pasta superior
+Ctrl+L                     Editar o endereço
+Ctrl+D                     Adicionar ou remover a pasta dos favoritos
+Ctrl+H                     Exibir ou ocultar arquivos ocultos nesta aplicação
+Alt+P                      Mostrar ou esconder a prévia
+Ctrl+1                     Alternar grade e detalhes
+F5                         Atualizar
+F2                         Renomear um item ou o lote selecionado
+Ctrl+A, C, X, V            Selecionar tudo, copiar, recortar, colar
+Delete                     Solicitar exclusão pelo Shell
+Alt+Enter                  Propriedades
+
+Clique com o botão direito sobre um favorito para removê-lo. Sobre um arquivo ou pasta, o menu é solicitado ao Shell do Windows. O conjunto de comandos depende das extensões instaladas. Pode aparecer o menu clássico.
+
+Compilação a partir do CMD
+O Windows não inclui um compilador C por padrão. Para recompilar, use MinGW-w64 x64 com GCC e windres. Por exemplo, se o conjunto de ferramentas estiver instalado no MSYS2 UCRT64, abra o CMD na pasta do projeto e execute
+
+set "PATH=C:\msys64\ucrt64\bin;%PATH%"
+COMPILAR.bat
+
+O BAT usa os arquivos locais e gera AI_Slop_FM.exe. Se o programa estiver aberto, feche-o antes de recompilar. A execução do EXE pronto dispensa o compilador.
+
+Validação
+Compilado com MinGW-w64 GCC 14 para Windows x64 em Linux. Análise estática executada com -fanalyzer. As regras de nomes, filtros e tratamento de falhas foram testadas com funções de Windows simuladas em Linux. Sem teste interativo no Windows. O executável não tem assinatura digital. Comece com uma pasta de cópias e confirme as operações antes de trabalhar com arquivos importantes.
+
+Teste sugerido
+1. Abra uma unidade e uma pasta de teste. Confira as setas e a casinha.
+2. Adicione a pasta com Ctrl+D e reabra o aplicativo para conferir a persistência.
+3. Verifique Ctrl+H com um arquivo de teste marcado como oculto.
+4. Selecione um TXT e um JPG. Alterne a prévia e a visualização em detalhes.
+5. Confira as miniaturas na grade e o fundo após reabrir o programa.
+6. Abra CMD e PowerShell e confira a pasta com cd e Get-Location.
+7. Teste o menu de contexto, as propriedades e a cópia entre duas pastas de teste.
+
+8. Abra duas abas e confira se mantêm as respectivas pastas e seleções.
+9. Ative a árvore e pesquise por jpg, png. Confira o duplo clique no resultado.
+10. Renomeie três cópias com F2. Confirme a prévia e teste também uma colisão de nomes.
+
+Licença e créditos
+O código do AI Slop FM está sob GPL v3 ou posterior. Consulte COPYING.txt.
+Crystal Project Icons, de Everaldo Coelho, sob LGPL. Créditos originais e texto da LGPL 2.1 na pasta Crystal. Os PNGs foram reunidos sem alteração em arquivos ICO de várias resoluções. Os ícones podem ser substituídos editando app.rc e recompilando.
+Fonte dos ícones
+https://github.com/niko-yanev/crystal-project
+O desenho de árvore em Tree.svg é separado do tema. 
