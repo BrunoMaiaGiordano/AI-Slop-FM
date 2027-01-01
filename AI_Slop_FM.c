@@ -18,15 +18,15 @@
 #include <stdlib.h>
 #include <process.h>
 
-enum {BACK=1,FORWARD,UP,HOME,REFRESH,CONTROL,FAV,HIDDEN,PREVIEW,MODE,WALL,TERMINAL,TREE_BTN,SEARCH_BTN,NEW_TAB,MORE,
+enum {BACK=1,FORWARD,UP,HOME,REFRESH,CONTROL,FAV,HIDDEN,QUICK,MODE,WALL,TERMINAL,TREE_BTN,SEARCH_BTN,NEW_TAB,MORE,ABOUT,
       FIRST=50, LIMIT=64, READY=WM_APP+1, RELOAD};
 #define CAP 1024
 #define LEN(a) (sizeof(a)/sizeof(*(a)))
 #define copy(a,b) StringCchCopyW(a,LEN(a),b)
 #define PC L"Este Computador"
-#define BG RGB(41,43,47)
-#define FIELD RGB(28,30,33)
-#define SURFACE RGB(221,224,228)
+#define BG RGB(42,42,42)
+#define FIELD RGB(23,23,23)
+#define SURFACE RGB(32,32,32)
 #define INK RGB(239,241,245)
 #define MUTED RGB(173,183,194)
 #define ACCENT RGB(185,224,255)
@@ -38,8 +38,10 @@ static HINSTANCE app;
 static HBRUSH bg,field;
 static HICON icons[32];
 static Path folder,history[80],favorites[LIMIT],config;
-static int pos=-1,last=-1,fcount,shown,dpi=96,side,count,capacity;
-static BOOL hidden,preview=TRUE,details;
+static int pos=-1,last=-1,fcount,shown,dpi=96,count,capacity;
+static BOOL hidden,details,descending;
+static int sortBy,zoom=4;
+static HICON logo;
 static Entry *items;
 static IContextMenu2 *cm2;
 static IContextMenu3 *cm3;
@@ -47,13 +49,13 @@ static IDropTarget *drop;
 static HANDLE watch=INVALID_HANDLE_VALUE;
 static const WCHAR *labels[]={L"",L"Voltar (Alt+←)",L"Avançar (Alt+→)",L"Subir (Alt+↑)",
  PC,L"Atualizar (F5)",L"Painel de Controle",L"Adicionar ou remover favorito (Ctrl+D)",
- L"Arquivos ocultos (Ctrl+H)",L"Prévia (Alt+P)",L"Grade ou detalhes (Ctrl+1)",L"Fundo das pastas",L"Abrir terminal nesta pasta",L"Tree • Árvore de pastas (F9)",L"Buscar arquivos (Ctrl+F)",L"Nova aba (Ctrl+T)",L"Mais favoritos"};
+ L"Arquivos ocultos (Ctrl+H)",L"Acesso rápido (Alt+P)",L"Tamanho dos ícones e detalhes (Ctrl+1)",L"Fundo das pastas",L"Abrir terminal nesta pasta",L"Tree • Árvore de pastas (F9)",L"Buscar arquivos (Ctrl+F)",L"Nova aba (Ctrl+T)",L"Mais favoritos",L"Sobre o AI Slop FM"};
 static int px(int n){return MulDiv(n,dpi,96);}
 static void warn(LPCWSTR s){MessageBoxW(mainWin,s,L"AI Slop FM",MB_OK|MB_ICONWARNING);}
 static LPCWSTR leaf(LPCWSTR p){LPCWSTR s=PathFindFileNameW(p);return *s?s:p;}
 static BOOL full(Path out,int i){
     if(i<0||i>=count)return FALSE;
-    return SUCCEEDED(StringCchPrintfW(out,CAP,L"%s%s%s",folder,
+    return SUCCEEDED(StringCchPrintfW(out,CAP,L"%ls%ls%ls",folder,
         *folder&&folder[wcslen(folder)-1]!=L'\\'?L"\\":L"",items[i].name));
 }
 static int selected(void){return ListView_GetNextItem(list,-1,LVNI_SELECTED);}
@@ -63,10 +65,10 @@ static int favorite(void){
 }
 static void prefs(void){
     Path tmp;
-    if(FAILED(StringCchPrintfW(tmp,CAP,L"%s.tmp",config)))return;
+    if(FAILED(StringCchPrintfW(tmp,CAP,L"%ls.tmp",config)))return;
     FILE *f=_wfopen(tmp,L"wb");
     if(!f){warn(L"Não foi possível gravar as preferências. Use uma pasta com permissão de escrita.");return;}
-    DWORD options=(hidden?1:0)|(preview?2:0)|(details?4:0);
+    DWORD options=(hidden?1:0)|((zoom+1)<<8)|(sortBy<<16)|(descending?8:0)|(details?4:0);
     BOOL ok=fwrite(&options,sizeof options,1,f)==1;
     for(int i=0;i<fcount;i++){
         size_t n=wcslen(favorites[i])+1;
@@ -92,7 +94,8 @@ static void loadPrefs(void){
     }
     DWORD opts;
     if(fread(&opts,sizeof opts,1,f)==1){
-        hidden=opts&1;preview=(opts&2)!=0;details=(opts&4)!=0;
+        hidden=opts&1;unsigned z=(opts>>8)&255;if(z&&z<=10)zoom=z-1;
+        sortBy=(opts>>16)%3;descending=!!(opts&8);details=(opts&4)!=0;
         int n=0;WCHAR c;
         while(fcount<LIMIT&&n<CAP&&fread(&c,sizeof c,1,f)==1){
             favorites[fcount][n++]=c;
@@ -104,7 +107,7 @@ static void loadPrefs(void){
 #define PHOTO_MASK L"*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.bmp;*.avif;*.webp;*.arw;*.dng;*.nef;*.gif;*.heic;*.cr2;*.cr3;*.svg;*.jpe;*.jfif;*.heif;*.ico;*.rw2;*.orf;*.raf;*.pef;*.srw;*.jxl;*.psd"
 #define VIDEO_MASK L"*.mp4;*.avi;*.webm;*.mov;*.mkv;*.wmv;*.m4v;*.mpg;*.mpeg;*.mts;*.m2ts;*.3gp;*.ts;*.flv;*.vob;*.ogv;*.asf"
 static int kind(const Entry *e){
-    if(!*folder)return 11;
+    if(!*folder&&(e->attr&FILE_ATTRIBUTE_DIRECTORY))return 11;
     if(e->attr&FILE_ATTRIBUTE_DIRECTORY)return 0;
     LPCWSTR ext=e->name;
     static const WCHAR *types[]={L"*.txt;*.md;*.log;*.csv;*.ini;*.rtf",PHOTO_MASK,L"*.mp3;*.wav;*.flac;*.ogg;*.m4a",VIDEO_MASK,L"*.pdf",L"*.7z;*.rar;*.zip;*.gz;*.tar",L"*.exe;*.msi;*.com",L"*.doc;*.docx;*.odt",L"*.xls;*.xlsx;*.ods",L"*.c;*.h;*.py;*.js;*.bat;*.cmd;*.json;*.xml;*.css;*.html;*.ps1"};
@@ -114,7 +117,12 @@ static int kind(const Entry *e){
 static int compare(const void *a,const void *b){
     const Entry *x=a,*y=b;
     int d=(int)(y->attr&FILE_ATTRIBUTE_DIRECTORY)-(int)(x->attr&FILE_ATTRIBUTE_DIRECTORY);
-    return d?d:StrCmpLogicalW(x->name,y->name);
+    if(d)return d;
+    if(*folder&&sortBy==1)d=lstrcmpiW(PathFindExtensionW(x->name),PathFindExtensionW(y->name));
+    if(*folder&&sortBy==2)d=CompareFileTime(&x->time,&y->time);
+    if(!d)d=StrCmpLogicalW(x->name,y->name);
+    if(!d)d=wcscmp(x->name,y->name);
+    return *folder&&descending?-d:d;
 }
 static BOOL append(const WIN32_FIND_DATAW *d){
     if(count==capacity){
@@ -215,7 +223,7 @@ static HBITMAP squareThumb(HBITMAP src,int edge,BOOL video){
 
 // Only the UI thread touches entries and the image list. Workers use immutable snapshots.
 enum {CACHE_SIZE=256, MAX_WAITING=384, GRID_DONE=WM_APP+10, GRID_NEXT};
-typedef struct {Path file;UINT generation;int index,edge;BOOL video;HBITMAP image;} Thumb;
+typedef struct {Path file;UINT generation;int index,edge;BOOL video,searchHit;HBITMAP image;} Thumb;
 typedef struct {int index;ULONGLONG used;} Cached;
 static Cached cache[CACHE_SIZE];
 static int waiting[MAX_WAITING],queued,front,slots,thumbEdge;
@@ -286,7 +294,7 @@ static void installThumb(Thumb *t){
         if(t->image){
             HIMAGELIST im=ListView_GetImageList(list,LVSIL_NORMAL);
             int k=slots;
-            if(slots==CACHE_SIZE){
+            if(slots==min(CACHE_SIZE,12582912/(thumbEdge*thumbEdge))){
                 k=0;
                 for(int j=1;j<slots;j++)if(cache[j].used<cache[k].used)k=j;
             }
@@ -303,62 +311,6 @@ static void installThumb(Thumb *t){
     free(t);nextThumb();
 }
 
-static void invalidatePane(void){
-    RECT r;GetClientRect(mainWin,&r);r.left=r.right-side;
-    if(side)InvalidateRect(mainWin,&r,TRUE);
-}
-typedef struct {Path file;LONG id; BOOL photo; HBITMAP bmp; WCHAR text[4097];} Job;
-static Job *current;
-static LONG serial;
-static HANDLE wake;
-static CRITICAL_SECTION lock;
-static Job *pending;
-static void freeJob(Job *j){
-    if(!j)return;
-    if(j->bmp)DeleteObject(j->bmp);
-    free(j);
-}
-static void readText(Job *j){
-    BYTE buf[4096];DWORD n=0;
-    HANDLE h=CreateFileW(j->file,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,0,NULL);
-    if(h==INVALID_HANDLE_VALUE)return;
-    BOOL ok=ReadFile(h,buf,sizeof buf,&n,NULL);CloseHandle(h);
-    if(!ok||n<1)return;
-    if(n>=2&&buf[0]==255&&buf[1]==254){memcpy(j->text,buf+2,(n-2)&~1u);return;}
-    if(memchr(buf,0,n))return;
-    int off=n>=3&&!memcmp(buf,"\xef\xbb\xbf",3)?3:0;
-    if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(char*)buf+off,n-off,j->text,4096))
-        MultiByteToWideChar(CP_ACP,0,(char*)buf,n,j->text,4096);
-}
-static unsigned __stdcall worker(void *arg){
-    (void)arg;
-    HRESULT init=CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);
-    for(;;){
-        WaitForSingleObject(wake,INFINITE);
-        EnterCriticalSection(&lock);Job *j=pending;pending=NULL;LeaveCriticalSection(&lock);
-        if(!j)break;
-        if(PathMatchSpecW(j->file,L"*.txt;*.log;*.ini;*.md;*.csv;*.c;*.h;*.json;*.xml;*.py;*.css;*.bat;*.js;*.cmd"))readText(j);
-        else j->bmp=mediaImage(j->file,1024,j->photo);
-        if(!PostMessageW(mainWin,READY,0,(LPARAM)j))freeJob(j);
-    }
-    if(SUCCEEDED(init))CoUninitialize();
-    return 0;
-}
-static void selectPreview(void){
-    serial++;freeJob(current);current=NULL;invalidatePane();
-    KillTimer(mainWin,1);
-    if(side&&ListView_GetSelectedCount(list)==1)SetTimer(mainWin,1,110,NULL);
-}
-static void requestPreview(void){
-    int i=selected();
-    if(i<0||i>=count||items[i].attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)||!wake)return;
-    Job *j=calloc(1,sizeof *j);
-    if(!j)return;
-    if(!full(j->file,i)){free(j);return;}
-    j->id=serial;j->photo=items[i].icon==13;
-    EnterCriticalSection(&lock);freeJob(pending);pending=j;LeaveCriticalSection(&lock);
-    SetEvent(wake);
-}
 // Each tab keeps its own travel history, selection by filename and scroll anchor.
 typedef struct {
     Path trail[80]; int at,end,top;
@@ -369,7 +321,7 @@ static int pageCount,activePage;
 static HWND tabs,tree;
 static BOOL treeShown,syncTree;
 static HIMAGELIST treeImages;
-static int contentTop(void){return px(pageCount>1?94:66);}
+static int contentTop(void){return px(pageCount>1?104:76);}
 static void savePage(void){
     Tab *t=pages[activePage];
     memcpy(t->trail,history,sizeof history);
@@ -432,7 +384,7 @@ static void switchPage(int index){
         if(t->top>0&&t->top<count)ListView_EnsureVisible(list,t->top,FALSE);
     }
     free(t->selection);t->selection=NULL;t->n=0;
-    selectPreview();
+    
 }
 static void closePage(int index){
     if(index<0||index>=pageCount||pageCount==1)return;
@@ -479,14 +431,14 @@ static void populateNode(HTREEITEM parent,LPCWSTR path){
     }
     Path mask,child;
     LPCWSTR slash=path[wcslen(path)-1]==L'\\'?L"":L"\\";
-    if(FAILED(StringCchPrintfW(mask,CAP,L"%s%s*",path,slash)))return;
+    if(FAILED(StringCchPrintfW(mask,CAP,L"%ls%ls*",path,slash)))return;
     WIN32_FIND_DATAW d;
     HANDLE h=FindFirstFileW(mask,&d);
     if(h==INVALID_HANDLE_VALUE)return;
     do{
         if(!(d.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||(!hidden&&(d.dwFileAttributes&FILE_ATTRIBUTE_HIDDEN)))continue;
         if(!wcscmp(d.cFileName,L".")||!wcscmp(d.cFileName,L".."))continue;
-        if(SUCCEEDED(StringCchPrintfW(child,CAP,L"%s%s%s",path,slash,d.cFileName)))
+        if(SUCCEEDED(StringCchPrintfW(child,CAP,L"%ls%ls%ls",path,slash,d.cFileName)))
             node(parent,d.cFileName,child,0);
     }while(FindNextFileW(h,&d));
     FindClose(h);TreeView_SortChildren(tree,parent,FALSE);
@@ -543,7 +495,7 @@ static BOOL navigate(LPCWSTR dest,BOOL record){
 
     WIN32_FIND_DATAW d={0};HANDLE h=INVALID_HANDLE_VALUE;
     if(*next){
-        if(FAILED(StringCchPrintfW(mask,CAP,L"%s%s*",next,next[wcslen(next)-1]==L'\\'?L"":L"\\")))return FALSE;
+        if(FAILED(StringCchPrintfW(mask,CAP,L"%ls%ls*",next,next[wcslen(next)-1]==L'\\'?L"":L"\\")))return FALSE;
         h=FindFirstFileW(mask,&d);
         if(h==INVALID_HANDLE_VALUE&&GetLastError()!=ERROR_FILE_NOT_FOUND){
             address();warn(L"Não foi possível abrir esta pasta. Confira o caminho e as permissões.");return FALSE;
@@ -591,7 +543,7 @@ static BOOL navigate(LPCWSTR dest,BOOL record){
         ListView_EnsureVisible(list,focus,FALSE);
     }
     SendMessageW(list,WM_SETREDRAW,TRUE,0);InvalidateRect(list,NULL,TRUE);
-    address();bindFolder();labelPage();layout();followTree();selectPreview();SetFocus(list);
+    address();bindFolder();labelPage();layout();followTree();SetFocus(list);
     return TRUE;
 }
 static IShellFolder *parentFolder(void){
@@ -663,7 +615,7 @@ static void columns(HWND view,LPCWSTR first,LPCWSTR second,LPCWSTR third){
         ListView_InsertColumn(view,i,&c);
     }
     ListView_SetExtendedListViewStyle(view,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
-    ListView_SetBkColor(view,SURFACE);ListView_SetTextBkColor(view,CLR_NONE);ListView_SetTextColor(view,RGB(29,32,37));
+    ListView_SetBkColor(view,SURFACE);ListView_SetTextBkColor(view,CLR_NONE);ListView_SetTextColor(view,INK);
     BOOL dark=TRUE;DwmSetWindowAttribute(GetParent(view),20,&dark,sizeof dark);
 }
 static INT_PTR dialogColors(UINT msg,WPARAM wp){
@@ -685,20 +637,163 @@ static void revealFile(LPCWSTR base,LPCWSTR name){
     for(int i=0;i<count;i++)if(!lstrcmpW(items[i].name,name)){
         ListView_SetItemState(list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
         ListView_SetItemState(list,i,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
-        ListView_EnsureVisible(list,i,FALSE);selectPreview();return;
+        ListView_EnsureVisible(list,i,FALSE);return;
     }
     warn(L"O arquivo não está mais nesta pasta.");
 }
 
+enum {SORT_NAME=0x7100,SORT_TYPE,SORT_DATE,ASCEND,DESCEND,SIZE_BASE=0x7120,SHOW_DETAILS=0x7130};
+static HIMAGELIST images(int n);
+static HWND results;
+static SIZE searchBase;
+static RECT searchLayout[5];
+static int resultSize,deltaGrid,deltaResults;
+static const int edges[]={32,48,64,80,100,128,160,192,224,256};
+static void resetResults(BOOL clear);
+static void sizeView(HWND view,int at){
+    int n=min(256,px(edges[at]));
+    HIMAGELIST next=images(n);
+    if(!next){warn(L"Memória insuficiente para este tamanho.");return;}
+    int focus=ListView_GetNextItem(view,-1,LVNI_FOCUSED);
+    SendMessageW(view,WM_SETREDRAW,FALSE,0);
+    if(view==list){
+        clearGrid();
+        for(int i=0;i<count;i++)items[i].thumb=0;
+        thumbEdge=n;zoom=at;details=FALSE;
+    }else{resultSize=at;resetResults(FALSE);}
+    HIMAGELIST old=ListView_SetImageList(view,next,LVSIL_NORMAL);
+    if(old)ImageList_Destroy(old);
+    ListView_SetView(view,LV_VIEW_ICON);
+    ListView_SetIconSpacing(view,max(px(104),n+px(38)),n+px(52));
+    ListView_Arrange(view,LVA_DEFAULT);
+    if(focus>=0)ListView_EnsureVisible(view,focus,FALSE);
+    SendMessageW(view,WM_SETREDRAW,TRUE,0);InvalidateRect(view,NULL,TRUE);
+    if(view==list)prefs();
+}
+static void addSizes(HMENU parent,BOOL main){
+    HMENU sub=CreatePopupMenu();
+    LPCWSTR names[]={L"Ícones pequenos",L"Ícones médios",L"Ícones grandes",L"Ícones extragrandes"};
+    int levels[]={0,2,5,9},at=main?zoom:resultSize;
+    int check=at<2?0:at<5?1:at<8?2:3;
+    for(int i=3;i>=0;i--)AppendMenuW(sub,MF_STRING|((!main||!details)&&i==check?MF_CHECKED:0),SIZE_BASE+levels[i],names[i]);
+    if(main)AppendMenuW(sub,MF_STRING|(details?MF_CHECKED:0),SHOW_DETAILS,L"Detalhes");
+    AppendMenuW(parent,MF_POPUP,(UINT_PTR)sub,L"Exibir");
+}
+static LRESULT CALLBACK zoomProc(HWND view,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
+    (void)id;(void)data;
+    if(msg==WM_MOUSEWHEEL&&(GET_KEYSTATE_WPARAM(wp)&MK_CONTROL)){
+        int *delta=view==list?&deltaGrid:&deltaResults;
+        *delta+=GET_WHEEL_DELTA_WPARAM(wp);
+        int step=*delta/WHEEL_DELTA;*delta%=WHEEL_DELTA;
+        int at=view==list?zoom:resultSize;
+        if(step){
+            int next=max(0,min((int)LEN(edges)-1,at+step));
+            if(next!=at||(view==list&&details))sizeView(view,next);
+        }
+        return 0;
+    }
+    return DefSubclassProc(view,msg,wp,lp);
+}
+static void addViewMenu(HMENU m){
+    addSizes(m,TRUE);
+    HMENU sort=CreatePopupMenu();
+    AppendMenuW(sort,MF_STRING,SORT_NAME,L"Nome");
+    AppendMenuW(sort,MF_STRING,SORT_TYPE,L"Tipo");
+    AppendMenuW(sort,MF_STRING,SORT_DATE,L"Data de modificação");
+    AppendMenuW(sort,MF_SEPARATOR,0,NULL);
+    AppendMenuW(sort,MF_STRING,ASCEND,L"Crescente");
+    AppendMenuW(sort,MF_STRING,DESCEND,L"Decrescente");
+    CheckMenuRadioItem(sort,SORT_NAME,SORT_DATE,SORT_NAME+sortBy,MF_BYCOMMAND);
+    CheckMenuRadioItem(sort,ASCEND,DESCEND,descending?DESCEND:ASCEND,MF_BYCOMMAND);
+    AppendMenuW(m,MF_POPUP,(UINT_PTR)sort,L"Organizar por");
+}
+static BOOL viewCommand(UINT id){
+    if(id>=SIZE_BASE&&id<SIZE_BASE+LEN(edges)){sizeView(list,id-SIZE_BASE);return TRUE;}
+    if(id==SHOW_DETAILS){details=TRUE;ListView_SetView(list,LV_VIEW_DETAILS);layout();prefs();return TRUE;}
+    if(id<SORT_NAME||id>DESCEND)return FALSE;
+    if(id<=SORT_DATE){sortBy=id-SORT_NAME;descending=id==SORT_DATE;}
+    else descending=id==DESCEND;
+    prefs();navigate(folder,FALSE);return TRUE;
+}
+
 enum {MAX_RESULTS=20000};
-typedef struct Hit {struct Hit *next;Path dir;WCHAR name[MAX_PATH];} Hit;
+typedef struct Hit {struct Hit *next;Path dir;WCHAR name[MAX_PATH];int slot,icon;FILETIME modified;ULONGLONG bytes;} Hit;
+static int resultOrder;
+// The search window owns the paths. Only visible results request thumbnail work.
+static Hit *hits[MAX_RESULTS];
+static int hitCount,usedSlots;
+static Cached resultCache[128];
+static UINT resultGeneration;
+static BOOL resultBusy;
+static void resetResults(BOOL clear){
+    ++resultGeneration;usedSlots=0;
+    if(clear)ListView_SetItemCount(results,0);
+    for(int i=0;i<hitCount;i++){
+        if(clear){free(hits[i]);hits[i]=NULL;}
+        else if(hits[i]->slot!=-1)hits[i]->slot=0;
+    }
+    if(clear)hitCount=0;
+    HIMAGELIST im=ListView_GetImageList(results,LVSIL_NORMAL);
+    if(im&&ImageList_GetImageCount(im)>28)ImageList_SetImageCount(im,28);
+}
+static void requestResult(int i){
+    Hit *h=hits[i];
+    if(h->slot!=-2)return;
+    RECT r,area,inside;GetClientRect(results,&area);
+    BOOL visible=ListView_GetItemRect(results,i,&r,LVIR_BOUNDS)&&IntersectRect(&inside,&area,&r);
+    h->slot=0;
+    if(resultBusy||!visible)return;
+    Thumb *t=calloc(1,sizeof *t);
+    if(!t)return;
+    if(FAILED(StringCchPrintfW(t->file,CAP,L"%ls%ls%ls",h->dir,h->dir[wcslen(h->dir)-1]==L'\\'?L"":L"\\",h->name))){
+        free(t);h->slot=-1;return;
+    }
+    t->searchHit=TRUE;t->index=i;t->generation=resultGeneration;t->video=h->icon==15;
+    t->edge=min(256,px(edges[resultSize]));
+    resultBusy=QueueUserWorkItem(fetchThumb,t,WT_EXECUTEDEFAULT);
+    if(!resultBusy){free(t);h->slot=-1;}
+}
+static void installResult(Thumb *t){
+    resultBusy=FALSE;
+    if(results&&t->generation==resultGeneration&&t->index<hitCount){
+        int i=t->index,k=usedSlots;hits[i]->slot=-1;
+        if(t->image){
+            HIMAGELIST im=ListView_GetImageList(results,LVSIL_NORMAL);
+            if(k==(int)LEN(resultCache)){
+                k=0;
+                for(int j=1;j<usedSlots;j++)if(resultCache[j].used<resultCache[k].used)k=j;
+            }
+            BOOL ok=k==usedSlots?ImageList_Add(im,t->image,NULL)==28+k:ImageList_Replace(im,28+k,t->image,NULL);
+            if(ok){
+                if(k==usedSlots)usedSlots++;else hits[resultCache[k].index]->slot=0;
+                resultCache[k]=(Cached){i,++clockTick};hits[i]->slot=k+1;
+            }
+        }
+    }
+    if(t->image)DeleteObject(t->image);
+    free(t);
+    if(results)InvalidateRect(results,NULL,FALSE);
+}
+static void resultInfo(LVITEMW *v){
+    int i=v->iItem;if(i<0||i>=hitCount)return;
+    Hit *h=hits[i];
+    if(v->mask&LVIF_TEXT)StringCchCopyW(v->pszText,v->cchTextMax,h->name);
+    if(v->mask&LVIF_IMAGE){
+        v->iImage=h->icon;
+        if(h->slot>0){
+            resultCache[h->slot-1].used=++clockTick;v->iImage=27+h->slot;
+        }else if(!resultBusy&&!h->slot&&(h->icon==13||h->icon==15))
+            h->slot=PostMessageW(GetParent(results),WM_APP+22,resultGeneration,i)?-2:0;
+    }
+}
+
 typedef struct {
     LONG refs,stop,done,missed,found;
     CRITICAL_SECTION guard;
     Hit *head,*tail;
     Path root,patterns;
     WCHAR term[MAX_PATH];
-    int type;BOOL showHidden;
+    int type,days,words;BOOL showHidden,recursive;ULONGLONG cutoff;WCHAR *tokens[MAX_PATH];LONG visited;
 } Search;
 static Search *search;
 static void releaseSearch(Search *s){
@@ -709,10 +804,44 @@ static void releaseSearch(Search *s){
 static BOOL stopSearch(Search *s){
     return InterlockedCompareExchange(&s->stop,0,0)||s->found>=MAX_RESULTS;
 }
-static BOOL matches(Search *s,LPCWSTR name){
-    if(*s->term&&!StrStrIW(name,s->term))return FALSE;
+static BOOL matchWords(Search *s,LPCWSTR name){
+    for(int i=0;i<s->words;i++){
+        LPCWSTR word=s->tokens[i];
+        BOOL exclude=*word==L'-'&&word[1];
+        if(exclude)word++;
+        BOOL ok=wcspbrk(word,L"*?")?PathMatchSpecW(name,word):
+            FindNLSStringEx(LOCALE_NAME_USER_DEFAULT,FIND_FROMSTART|NORM_IGNORECASE|NORM_IGNORENONSPACE,
+                            name,-1,word,-1,NULL,NULL,NULL,0)>=0;
+        if(ok==exclude)return FALSE;
+    }
+    return TRUE;
+}
+static void parseWords(Search *s){
+    WCHAR *p=s->term;
+    while(*p){
+        while(*p==L' '||*p==L'\t')p++;
+        if(!*p)break;
+        BOOL quoted=*p==L'"';
+        if(quoted)p++;
+        s->tokens[s->words++]=p;
+        while(*p&&(quoted?*p!=L'"':*p!=L' '&&*p!=L'\t'))p++;
+        if(*p)*p++=0;
+    }
+}
+static BOOL matches(Search *s,const WIN32_FIND_DATAW *d){
+    LPCWSTR name=d->cFileName;
+    BOOL dir=!!(d->dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY);
+    if(dir&&s->type!=0&&s->type!=8)return FALSE;
+    if(!dir&&s->type==8)return FALSE;
+    if(dir&&*s->patterns)return FALSE;
+    if(s->days){
+        ULARGE_INTEGER stamp;
+        stamp.LowPart=d->ftLastWriteTime.dwLowDateTime;stamp.HighPart=d->ftLastWriteTime.dwHighDateTime;
+        if(stamp.QuadPart<s->cutoff)return FALSE;
+    }
+    if(!matchWords(s,name))return FALSE;
     if(*s->patterns&&!PathMatchSpecW(name,s->patterns))return FALSE;
-    if(!s->type)return TRUE;
+    if(!s->type||dir)return TRUE;
     static LPCWSTR masks[]={
         L"",PHOTO_MASK,VIDEO_MASK,L"*.mp3;*.wav;*.flac;*.ogg;*.m4a;*.aac;*.wma;*.opus",
         L"*.pdf;*.txt;*.doc;*.docx;*.odt;*.rtf;*.xls;*.xlsx;*.ods;*.ppt;*.pptx;*.csv;*.md",
@@ -721,10 +850,16 @@ static BOOL matches(Search *s,LPCWSTR name){
     return (unsigned)s->type<LEN(masks)&&PathMatchSpecW(name,masks[s->type]);
 }
 static BOOL patterns(Search *s,WCHAR *input){
-    for(WCHAR *part=wcstok(input,L" ;,");part;part=wcstok(NULL,L" ;,")){
+    while(*input){
+        input+=wcsspn(input,L" ;,");
+        WCHAR *part=input;
+        input+=wcscspn(input,L" ;,");
+        if(*input)*input++=0;
+        if(!wcscmp(part,L"*.*")||!wcscmp(part,L"*"))continue;
         if(*part==L'*')part++;
         if(*part==L'.')part++;
-        if(!*part||wcspbrk(part,L"\\/:*?\"<>|"))return FALSE;
+        if(!*part)continue;
+        if(wcspbrk(part,L"\\/:*?\"<>|"))return FALSE;
         if(FAILED(StringCchCatW(s->patterns,CAP,*s->patterns?L";*.":L"*."))||
            FAILED(StringCchCatW(s->patterns,CAP,part)))return FALSE;
     }
@@ -736,11 +871,11 @@ static void scanRoot(Search *s,LPCWSTR root){
     if(!stack){InterlockedIncrement(&s->missed);return;}
     copy(stack->path,root);
     while(stack&&!stopSearch(s)){
-        Dir *d=stack;stack=d->next;
+        Dir *d=stack;stack=d->next;InterlockedIncrement(&s->visited);
         Path path;
         LPCWSTR sep=d->path[wcslen(d->path)-1]==L'\\'?L"":L"\\";
         WIN32_FIND_DATAW fd;HANDLE h=INVALID_HANDLE_VALUE;
-        if(SUCCEEDED(StringCchPrintfW(path,CAP,L"%s%s*",d->path,sep)))
+        if(SUCCEEDED(StringCchPrintfW(path,CAP,L"%ls%ls*",d->path,sep)))
             h=FindFirstFileW(path,&fd);
         if(h==INVALID_HANDLE_VALUE){
             if(GetLastError()!=ERROR_FILE_NOT_FOUND)InterlockedIncrement(&s->missed);
@@ -752,14 +887,21 @@ static void scanRoot(Search *s,LPCWSTR root){
             if(fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY){
                 if(!wcscmp(fd.cFileName,L".")||!wcscmp(fd.cFileName,L"..")||
                    (fd.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT))continue;
-                Dir *child=malloc(sizeof *child);
-                if(!child||FAILED(StringCchPrintfW(child->path,CAP,L"%s%s%s",d->path,sep,fd.cFileName))){
-                    free(child);InterlockedIncrement(&s->missed);continue;
+                if(s->recursive){
+                    Dir *child=malloc(sizeof *child);
+                    if(!child||FAILED(StringCchPrintfW(child->path,CAP,L"%ls%ls%ls",d->path,sep,fd.cFileName))){
+                        free(child);InterlockedIncrement(&s->missed);continue;
+                    }
+                    child->next=stack;stack=child;
                 }
-                child->next=stack;stack=child;
-            }else if(matches(s,fd.cFileName)){
+            }
+            if(matches(s,&fd)){
                 Hit *hit=calloc(1,sizeof *hit);
                 if(!hit){InterlockedIncrement(&s->missed);InterlockedExchange(&s->stop,1);break;}
+                hit->modified=fd.ftLastWriteTime;hit->bytes=((ULONGLONG)fd.nFileSizeHigh<<32)|fd.nFileSizeLow;
+                Entry e={0};copy(e.name,fd.cFileName);e.attr=fd.dwFileAttributes;
+                hit->icon=kind(&e);
+                if(e.attr&(FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))hit->slot=-1;
                 copy(hit->dir,d->path);copy(hit->name,fd.cFileName);
                 EnterCriticalSection(&s->guard);
                 if(s->tail)s->tail->next=hit;else s->head=hit;
@@ -788,9 +930,14 @@ static void cancelSearch(HWND dlg){
     if(search){InterlockedExchange(&search->stop,1);releaseSearch(search);search=NULL;}
     SetDlgItemTextW(dlg,IDOK,L"Buscar");
 }
+static void searchScope(HWND dlg){
+    int scope=ComboBox_GetCurSel(GetDlgItem(dlg,504));
+    EnableWindow(GetDlgItem(dlg,511),scope!=2);
+    SetDlgItemTextW(dlg,510,scope==2?L"Todos os discos fixos":L"Digite o caminho da pasta acima.");
+}
 static void beginSearch(HWND dlg){
     Search *s=calloc(1,sizeof *s);
-    if(!s)return;
+    if(!s){warn(L"Sem memória para iniciar a busca.");return;}
     WCHAR input[MAX_PATH];
     GetDlgItemTextW(dlg,501,s->term,MAX_PATH);
     GetDlgItemTextW(dlg,502,input,MAX_PATH);
@@ -798,15 +945,32 @@ static void beginSearch(HWND dlg){
         MessageBoxW(dlg,L"Informe extensões como jpg, png ou *.mp4.",L"Busca",MB_OK);free(s);return;
     }
     s->type=ComboBox_GetCurSel(GetDlgItem(dlg,503));s->showHidden=hidden;
-    if(*folder&&!ComboBox_GetCurSel(GetDlgItem(dlg,504)))copy(s->root,folder);
+    parseWords(s);
+    int scope=ComboBox_GetCurSel(GetDlgItem(dlg,504));
+    if(scope!=2){
+        GetDlgItemTextW(dlg,511,s->root,CAP);
+        PathUnquoteSpacesW(s->root);
+        if(!*s->root||PathIsRelativeW(s->root)||!PathIsDirectoryW(s->root)){
+            MessageBoxW(dlg,L"Escolha uma pasta válida para iniciar a busca.",L"Busca",MB_OK);
+            SetFocus(GetDlgItem(dlg,511));free(s);return;
+        }
+    }
+    SetDlgItemTextW(dlg,510,scope==2?L"Todos os discos fixos":s->root);
+    s->recursive=scope!=1;
+    const int days[]={0,1,7,30,365};
+    int opt=ComboBox_GetCurSel(GetDlgItem(dlg,508));
+    s->days=(unsigned)opt<LEN(days)?days[opt]:0;
+    FILETIME now;GetSystemTimeAsFileTime(&now);
+    s->cutoff=(((ULONGLONG)now.dwHighDateTime<<32)|now.dwLowDateTime)-864000000000ULL*s->days;
     s->refs=2;InitializeCriticalSection(&s->guard);
     uintptr_t th=_beginthreadex(NULL,0,scanner,s,0,NULL);
     if(!th){s->refs=1;releaseSearch(s);warn(L"Não consegui iniciar a busca.");return;}
     CloseHandle((HANDLE)th);search=s;
-    ListView_DeleteAllItems(GetDlgItem(dlg,505));
+    resetResults(TRUE);
     SetDlgItemTextW(dlg,IDOK,L"Parar");SetDlgItemTextW(dlg,506,L"Procurando…");
-    SetTimer(dlg,1,100,NULL);
+    if(!SetTimer(dlg,1,75,NULL)){cancelSearch(dlg);SetDlgItemTextW(dlg,506,L"Não foi possível iniciar a atualização da busca.");}
 }
+static void orderHits(void);
 static void pollResults(HWND dlg){
     Search *s=search;if(!s)return;
     HWND view=GetDlgItem(dlg,505);
@@ -817,44 +981,193 @@ static void pollResults(HWND dlg){
     if(lastHit){s->head=lastHit->next;lastHit->next=NULL;if(!s->head)s->tail=NULL;}
     if(s->head)finished=FALSE;
     LeaveCriticalSection(&s->guard);
-    if(first)SendMessageW(view,WM_SETREDRAW,FALSE,0);
-    while(first){
-        Hit *h=first;first=h->next;
-        LVITEMW item={0};item.mask=LVIF_TEXT;item.pszText=h->name;
-        item.iItem=ListView_GetItemCount(view);
-        int row=ListView_InsertItem(view,&item);
-        if(row>=0){ListView_SetItemText(view,row,1,h->dir);}
-        free(h);
+    if(first){
+        while(first){
+            Hit *h=first;first=h->next;h->next=NULL;hits[hitCount++]=h;
+        }
+        ListView_SetItemCountEx(view,hitCount,LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
     }
-    if(lastHit){SendMessageW(view,WM_SETREDRAW,TRUE,0);InvalidateRect(view,NULL,FALSE);}
-    int n=ListView_GetItemCount(view);WCHAR msg[160];
-    StringCchPrintfW(msg,LEN(msg),L"%s   •   %d arquivos   •   %ld pastas ignoradas",
-        n==MAX_RESULTS?L"Limite atingido":finished?L"Concluído":L"Buscando",n,InterlockedCompareExchange(&s->missed,0,0));
+    if(finished)orderHits();
+    WCHAR msg[180];
+    StringCchPrintfW(msg,LEN(msg),L"%ls   •   %d itens   •   %ld pastas verificadas   •   %ld ignoradas",
+        hitCount==MAX_RESULTS?L"Limite atingido":finished?L"Concluído":L"Buscando",hitCount,
+        InterlockedCompareExchange(&s->visited,0,0),InterlockedCompareExchange(&s->missed,0,0));
     SetDlgItemTextW(dlg,506,msg);
-    if(finished)cancelSearch(dlg);
+    if(finished){
+        cancelSearch(dlg);
+        if(!hitCount)SetDlgItemTextW(dlg,510,L"Nenhum resultado. Confira o caminho ou tente menos filtros.");
+    }
+}
+static int sortHits(const void *a,const void *b){
+    const Hit *x=*(Hit *const*)a,*y=*(Hit *const*)b;
+    int d=0;
+    if(resultOrder==1)d=CompareFileTime(&y->modified,&x->modified);
+    if(resultOrder==2)d=lstrcmpiW(PathFindExtensionW(x->name),PathFindExtensionW(y->name));
+    if(resultOrder==3)d=lstrcmpiW(x->dir,y->dir);
+    if(resultOrder==4)d=(x->bytes<y->bytes)-(x->bytes>y->bytes);
+    if(!d)d=StrCmpLogicalW(x->name,y->name);
+    return d?d:lstrcmpiW(x->dir,y->dir);
+}
+static void orderHits(void){
+    if(hitCount<2)return;
+    int i=ListView_GetNextItem(results,-1,LVNI_SELECTED);
+    Hit *keep=i>=0&&i<hitCount?hits[i]:NULL;
+    ListView_SetItemState(results,-1,0,LVIS_FOCUSED|LVIS_SELECTED);
+    // Slot numbers travel with their owners. Invalidate pending jobs from the old order.
+    resultGeneration++;
+    qsort(hits,hitCount,sizeof *hits,sortHits);
+    for(i=0;i<hitCount;i++){
+        if(hits[i]->slot==-2)hits[i]->slot=0;
+        if(hits[i]->slot>0)resultCache[hits[i]->slot-1].index=i;
+        if(hits[i]==keep){
+            ListView_SetItemState(results,i,LVIS_FOCUSED|LVIS_SELECTED,LVIS_FOCUSED|LVIS_SELECTED);
+            ListView_EnsureVisible(results,i,FALSE);
+        }
+    }
+    InvalidateRect(results,NULL,TRUE);
 }
 static Path matchFolder,matchName;
+static void resizeSearch(HWND dlg,BOOL init){
+    static const int ids[]={505,510,506,507,IDCANCEL};
+    RECT client;GetClientRect(dlg,&client);
+    if(init)searchBase=(SIZE){client.right,client.bottom};
+    if(!searchBase.cx)return;
+    int dx=client.right-searchBase.cx,dy=client.bottom-searchBase.cy;
+    for(size_t j=0;j<LEN(ids);j++){
+        HWND child=GetDlgItem(dlg,ids[j]);
+        if(init){
+            GetWindowRect(child,&searchLayout[j]);
+            MapWindowPoints(NULL,dlg,(POINT*)&searchLayout[j],2);
+        }else{
+            RECT r=searchLayout[j];
+            if(!j){r.right+=dx;r.bottom+=dy;}
+            else {OffsetRect(&r,j>=3?dx:0,dy);if(j<3)r.right+=dx;}
+            MoveWindow(child,r.left,r.top,r.right-r.left,r.bottom-r.top,TRUE);
+        }
+    }
+}
+static BOOL copyHit(HWND owner,int i){
+    if(i<0||i>=hitCount)return FALSE;
+    Hit *h=hits[i];Path file;
+    if(FAILED(StringCchPrintfW(file,CAP,L"%ls%ls%ls",h->dir,h->dir[wcslen(h->dir)-1]==L'\\'?L"":L"\\",h->name)))return FALSE;
+    SIZE_T bytes=(wcslen(file)+1)*sizeof(WCHAR);
+    HGLOBAL handle=GlobalAlloc(GMEM_MOVEABLE,bytes);
+    if(!handle)return FALSE;
+    void *buf=GlobalLock(handle);
+    if(!buf){GlobalFree(handle);return FALSE;}
+    memcpy(buf,file,bytes);GlobalUnlock(handle);
+    BOOL ok=FALSE;
+    if(OpenClipboard(owner)){
+        ok=EmptyClipboard()&&SetClipboardData(CF_UNICODETEXT,handle)!=NULL;
+        CloseClipboard();
+    }
+    if(!ok)GlobalFree(handle);
+    return ok;
+}
 static INT_PTR CALLBACK searchDialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     HWND view=GetDlgItem(dlg,505);
     if(msg==WM_INITDIALOG){
-        LPCWSTR types[]={L"Todos",L"Imagens",L"Vídeos",L"Áudio",L"Documentos",L"Compactados",L"Programas",L"Fotos RAW"};
-        LPCWSTR scopes[]={L"Pasta atual e subpastas",L"Todos os discos fixos"};
+        LPCWSTR types[]={L"Todos",L"Imagens",L"Vídeos",L"Áudio",L"Documentos",L"Compactados",L"Programas",L"Fotos RAW",L"Pastas"};
+        LPCWSTR scopes[]={L"Pasta e subpastas",L"Somente nesta pasta",L"Todos os discos fixos"};
+        LPCWSTR dates[]={L"Qualquer data",L"Últimas 24 horas",L"Últimos 7 dias",L"Últimos 30 dias",L"Últimos 365 dias"};
+        LPCWSTR order[]={L"Nome",L"Mais recentes",L"Tipo",L"Pasta",L"Maior tamanho"};
         choices(dlg,503,types,LEN(types),0);
-        choices(dlg,504,scopes,LEN(scopes),!*folder);
-        EnableWindow(GetDlgItem(dlg,504),!!*folder);
-        columns(view,L"Arquivo",L"Pasta",NULL);return TRUE;
+        choices(dlg,504,scopes,LEN(scopes),*folder?0:2);
+        choices(dlg,508,dates,LEN(dates),0);
+        choices(dlg,509,order,LEN(order),0);
+        resultOrder=0;results=view;deltaResults=0;
+        resizeSearch(dlg,TRUE);
+        ListView_SetUnicodeFormat(view,TRUE);
+        SendDlgItemMessageW(dlg,511,EM_LIMITTEXT,CAP-1,0);
+        SetDlgItemTextW(dlg,511,folder);
+        searchScope(dlg);
+        SetWindowTheme(view,L"DarkMode_Explorer",NULL);
+        ListView_SetExtendedListViewStyle(view,LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
+        ListView_SetBkColor(view,SURFACE);ListView_SetTextBkColor(view,CLR_NONE);ListView_SetTextColor(view,INK);
+        SetWindowSubclass(view,zoomProc,2,0);
+        sizeView(view,zoom);
+        BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof dark);
+        SendDlgItemMessageW(dlg,501,EM_SETCUEBANNER,TRUE,(LPARAM)L"Ex.: praia -cópia ou IMG_*.jpg");
+        SetDlgItemTextW(dlg,510,*folder?folder:L"Todos os discos fixos");
+        SetFocus(GetDlgItem(dlg,501));return FALSE;
     }
-    if(msg==WM_TIMER){pollResults(dlg);return TRUE;}
-    if(msg==WM_DESTROY){cancelSearch(dlg);return TRUE;}
-    if(msg==WM_COMMAND&&LOWORD(wp)==IDOK){
+    if(msg==WM_GETMINMAXINFO&&searchBase.cx){
+        RECT r={0,0,searchBase.cx,searchBase.cy};
+        AdjustWindowRectEx(&r,(DWORD)GetWindowLongPtrW(dlg,GWL_STYLE),FALSE,(DWORD)GetWindowLongPtrW(dlg,GWL_EXSTYLE));
+        ((MINMAXINFO*)lp)->ptMinTrackSize=(POINT){r.right-r.left,r.bottom-r.top};return TRUE;
+    }
+    if(msg==WM_SIZE&&wp!=SIZE_MINIMIZED&&view==results&&view){resizeSearch(dlg,FALSE);return TRUE;}
+    if(msg==WM_APP+22){
+        if((UINT)wp==resultGeneration&&lp>=0&&lp<hitCount)requestResult((int)lp);
+        return TRUE;
+    }
+    if(msg==WM_MOUSEWHEEL&&(GET_KEYSTATE_WPARAM(wp)&MK_CONTROL)){SendMessageW(view,msg,wp,lp);return TRUE;}
+    if(msg==WM_TIMER&&wp==1){pollResults(dlg);return TRUE;}
+    if(msg==WM_DESTROY){cancelSearch(dlg);resetResults(TRUE);results=NULL;searchBase.cx=0;return TRUE;}
+    if(msg==WM_COMMAND&&LOWORD(wp)==512){
+        BROWSEINFOW b={0};b.hwndOwner=dlg;b.lpszTitle=L"Escolha onde buscar";
+        b.ulFlags=BIF_RETURNONLYFSDIRS|BIF_NEWDIALOGSTYLE;
+        PIDLIST_ABSOLUTE pid=SHBrowseForFolderW(&b);
+        if(pid){
+            Path p;
+            if(SHGetPathFromIDListW(pid,p)){
+                SetDlgItemTextW(dlg,511,p);
+                ComboBox_SetCurSel(GetDlgItem(dlg,504),0);searchScope(dlg);
+            }
+            CoTaskMemFree(pid);
+        }
+        return TRUE;
+    }
+    if(msg==WM_COMMAND&&LOWORD(wp)==509&&HIWORD(wp)==CBN_SELCHANGE){
+        resultOrder=ComboBox_GetCurSel(GetDlgItem(dlg,509));orderHits();return TRUE;
+    }
+    if(msg==WM_COMMAND&&LOWORD(wp)==504&&HIWORD(wp)==CBN_SELCHANGE){
+        searchScope(dlg);return TRUE;
+    }
+    if(msg==WM_CONTEXTMENU&&(HWND)wp==view){
+        HMENU menu=CreatePopupMenu();addSizes(menu,FALSE);
+        int hit=ListView_GetNextItem(view,-1,LVNI_SELECTED);
+        if(GET_X_LPARAM(lp)!=-1){
+            LVHITTESTINFO info={0};info.pt=(POINT){GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            ScreenToClient(view,&info.pt);hit=ListView_HitTest(view,&info);
+        }
+        if(hit>=0&&hit<hitCount){
+            ListView_SetItemState(view,hit,LVIS_FOCUSED|LVIS_SELECTED,LVIS_FOCUSED|LVIS_SELECTED);
+            AppendMenuW(menu,MF_SEPARATOR,0,NULL);
+            AppendMenuW(menu,MF_STRING,1,L"Mostrar na pasta");
+            AppendMenuW(menu,MF_STRING,2,L"Copiar caminho completo");
+        }
+        POINT p={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        if(p.x==-1&&p.y==-1)GetCursorPos(&p);
+        UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,dlg,NULL);
+        DestroyMenu(menu);
+        if(choice==1)SendMessageW(dlg,WM_COMMAND,507,0);
+        else if(choice==2&&!copyHit(dlg,ListView_GetNextItem(view,-1,LVNI_SELECTED)))warn(L"Não consegui copiar o caminho.");
+        else if(choice>=SIZE_BASE&&choice<SIZE_BASE+LEN(edges))sizeView(view,choice-SIZE_BASE);
+        return TRUE;
+    }
+    if(msg==WM_COMMAND&&LOWORD(wp)==IDOK&&(GetFocus()!=view||search)){
         if(search){cancelSearch(dlg);SetDlgItemTextW(dlg,506,L"Busca interrompida.");}
         else beginSearch(dlg);
         return TRUE;
     }
-    if((msg==WM_COMMAND&&LOWORD(wp)==507)||(msg==WM_NOTIFY&&((NMHDR*)lp)->code==NM_DBLCLK)){
+    if(msg==WM_NOTIFY&&((NMHDR*)lp)->hwndFrom==view){
+        UINT code=((NMHDR*)lp)->code;
+        if(code==LVN_GETDISPINFOW){resultInfo(&((NMLVDISPINFOW*)lp)->item);return TRUE;}
+        if(code==LVN_ITEMCHANGED){
+            int i=ListView_GetNextItem(view,-1,LVNI_SELECTED);
+            if(i>=0&&i<hitCount){
+                WCHAR path[CAP+MAX_PATH+1];
+                StringCchPrintfW(path,LEN(path),L"%ls%ls%ls",hits[i]->dir,PathIsRootW(hits[i]->dir)?L"":L"\\",hits[i]->name);
+                SetDlgItemTextW(dlg,510,path);
+            }
+        }
+    }
+    if((msg==WM_COMMAND&&(LOWORD(wp)==507||LOWORD(wp)==IDOK))||
+       (msg==WM_NOTIFY&&((NMHDR*)lp)->hwndFrom==view&&((NMHDR*)lp)->code==NM_DBLCLK)){
         int i=ListView_GetNextItem(view,-1,LVNI_SELECTED);
-        if(i>=0){
-            ListView_GetItemText(view,i,0,matchName,CAP);ListView_GetItemText(view,i,1,matchFolder,CAP);
+        if(i>=0&&i<hitCount){
+            copy(matchName,hits[i]->name);copy(matchFolder,hits[i]->dir);
             EndDialog(dlg,IDOK);
         }
         return TRUE;
@@ -901,7 +1214,7 @@ static BOOL transform(WCHAR *out,LPCWSTR name,const Rule *r,int row,BOOL directo
     switch(r->mode){
     case 0:
         if(r->first<0||r->first>99999999||r->width<1||r->width>9)return FALSE;
-        hr=StringCchPrintfW(result,MAX_PATH,L"%s%0*d%s",r->a,r->width,r->first+row,r->b);break;
+        hr=StringCchPrintfW(result,MAX_PATH,L"%ls%0*d%ls",r->a,r->width,r->first+row,r->b);break;
     case 1:{
         if(!*r->a)return FALSE;
         result[0]=0;
@@ -912,7 +1225,7 @@ static BOOL transform(WCHAR *out,LPCWSTR name,const Rule *r,int row,BOOL directo
             start=hit+wcslen(r->a);
         }
         hr=StringCchCatW(result,MAX_PATH,start);break;}
-    case 2:hr=StringCchPrintfW(result,MAX_PATH,L"%s%s%s",r->a,value,r->b);break;
+    case 2:hr=StringCchPrintfW(result,MAX_PATH,L"%ls%ls%ls",r->a,value,r->b);break;
     case 3:case 4:
         copy(result,value);
         if(r->mode==3)CharLowerBuffW(result,(DWORD)wcslen(result));
@@ -934,11 +1247,11 @@ static BOOL transform(WCHAR *out,LPCWSTR name,const Rule *r,int row,BOOL directo
     default:return FALSE;
     }
     if(FAILED(hr)||(!*result&&r->scope!=1))return FALSE;
-    if(r->scope==1)return SUCCEEDED(StringCchPrintfW(out,MAX_PATH,L"%s%s%s",stem,*result?L".":L"",result));
-    return SUCCEEDED(StringCchPrintfW(out,MAX_PATH,L"%s%s%s",result,*suffix?L".":L"",suffix));
+    if(r->scope==1)return SUCCEEDED(StringCchPrintfW(out,MAX_PATH,L"%ls%ls%ls",stem,*result?L".":L"",result));
+    return SUCCEEDED(StringCchPrintfW(out,MAX_PATH,L"%ls%ls%ls",result,*suffix?L".":L"",suffix));
 }
 static BOOL destPath(WCHAR *out,LPCWSTR name){
-    return SUCCEEDED(StringCchPrintfW(out,CAP,L"%s%s%s",folder,folder[wcslen(folder)-1]==L'\\'?L"":L"\\",name));
+    return SUCCEEDED(StringCchPrintfW(out,CAP,L"%ls%ls%ls",folder,folder[wcslen(folder)-1]==L'\\'?L"":L"\\",name));
 }
 static int byTarget(const void *a,const void *b){
     const Rename *x=*(Rename*const*)a,*y=*(Rename*const*)b;
@@ -1026,7 +1339,7 @@ static BOOL executeNames(HWND dlg){
             if(!full(from,plan[k].source)||!destPath(to,plan[k].target)||!MoveFileW(to,from))failed++;
         }
         WCHAR msg[600];
-        StringCchPrintfW(msg,LEN(msg),L"Falha ao renomear %s.\n%d alterações não puderam ser revertidas. Confira a pasta.",items[p->source].name,failed);
+        StringCchPrintfW(msg,LEN(msg),L"Falha ao renomear %ls.\n%d alterações não puderam ser revertidas. Confira a pasta.",items[p->source].name,failed);
         MessageBoxW(dlg,msg,L"Renomeação interrompida",MB_ICONWARNING);
         return TRUE;
     }
@@ -1090,11 +1403,11 @@ static void addTerminals(HMENU menu){
 static void shellMenu(POINT pt,LPCSTR verb,BOOL background){
     IContextMenu *menu=NULL;
     if(FAILED(shellObject(&IID_IContextMenu,(void**)&menu,background))){
-        if(background&&!verb&&*folder){
-            HMENU fallback=CreatePopupMenu();addTerminals(fallback);
+        if(background&&!verb){
+            HMENU fallback=CreatePopupMenu();addViewMenu(fallback);if(*folder)addTerminals(fallback);
             UINT id=TrackPopupMenuEx(fallback,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,mainWin,NULL);
             DestroyMenu(fallback);
-            if(id)openTerminal(id==PS_HERE);
+            if(id&&!viewCommand(id))openTerminal(id==PS_HERE);
         }else warn(L"O Windows não disponibilizou este menu.");
         return;
     }
@@ -1104,22 +1417,28 @@ static void shellMenu(POINT pt,LPCSTR verb,BOOL background){
     modal=TRUE;
     HRESULT hr=IContextMenu_QueryContextMenu(menu,m,0,1,0x6fff,flags);
     UINT cmd=0;
-    if(!verb&&background&&*folder){
+    if(!verb&&background){
         if(GetMenuItemCount(m)>0)AppendMenuW(m,MF_SEPARATOR,0,NULL);
-        addTerminals(m);
+        addViewMenu(m);
+        if(GetMenuItemCount(m)>0)AppendMenuW(m,MF_SEPARATOR,0,NULL);
+        if(*folder)addTerminals(m);
+    }
+    if(!verb&&!background){
+        AppendMenuW(m,MF_SEPARATOR,0,NULL);addViewMenu(m);
     }
     if(!verb&&!background&&*folder&&ListView_GetSelectedCount(list)>1){
         AppendMenuW(m,MF_SEPARATOR,0,NULL);
         AppendMenuW(m,MF_STRING,RENAME_MANY,L"Renomear em lote…\tF2");
     }
-    if(!verb&&(SUCCEEDED(hr)||(background&&*folder))){
+    if(!verb&&(SUCCEEDED(hr)||background)){
         if(FAILED(IContextMenu_QueryInterface(menu,&IID_IContextMenu3,(void**)&cm3)))
             IContextMenu_QueryInterface(menu,&IID_IContextMenu2,(void**)&cm2);
         cmd=TrackPopupMenuEx(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,mainWin,NULL);
         if(cm3){IContextMenu3_Release(cm3);cm3=NULL;}
         if(cm2){IContextMenu2_Release(cm2);cm2=NULL;}
     }
-    if(cmd==RENAME_MANY)bulkRename();
+    if(!verb&&viewCommand(cmd))hr=S_OK;
+    else if(cmd==RENAME_MANY)bulkRename();
     else if(cmd==CMD_HERE||cmd==PS_HERE)openTerminal(cmd==PS_HERE);
     else if(cmd||verb){
         char name[128]={0};
@@ -1154,7 +1473,7 @@ static void typed(void){
     for(WCHAR *s=expanded;*s;s++)if(*s==L'/')*s=L'\\';
     if(wcslen(expanded)==2&&expanded[1]==L':')StringCchCatW(expanded,CAP,L"\\");
     if(*folder&&PathIsRelativeW(expanded)){
-        if(FAILED(StringCchPrintfW(base,CAP,L"%s\\%s",folder,expanded)))return;
+        if(FAILED(StringCchPrintfW(base,CAP,L"%ls\\%ls",folder,expanded)))return;
     }else copy(base,expanded);
     n=GetFullPathNameW(base,CAP,path,NULL);
     if(n&&n<CAP&&PathIsDirectoryW(path))navigate(path,TRUE);
@@ -1195,24 +1514,18 @@ static void loadWall(void){
     fclose(file);
 }
 static void drawWall(void){
-    KillTimer(mainWin,3);
+
     LVBKIMAGEW bgImage={0};
     if(wall){
-        RECT r;GetClientRect(list,&r);
-        int w=r.right,h=r.bottom;
-        if(w<1||h<1)return;
         BITMAP original;
         if(!GetObjectW(wall,sizeof original,&original))return;
-        int sw=original.bmWidth,sh=original.bmHeight;
-        if((LONGLONG)sw*h>(LONGLONG)sh*w)sw=max(1,MulDiv(w,sh,h));
-        else sh=max(1,MulDiv(h,sw,w));
+        int w=original.bmWidth,h=original.bmHeight;
         DWORD *data=NULL;
         bgImage.hbm=surface(w,h,&data);
         if(!bgImage.hbm)return;
         HDC src=CreateCompatibleDC(NULL),dst=CreateCompatibleDC(NULL);
         HGDIOBJ a=SelectObject(src,wall),b=SelectObject(dst,bgImage.hbm);
-        SetStretchBltMode(dst,HALFTONE);SetBrushOrgEx(dst,0,0,NULL);
-        StretchBlt(dst,0,0,w,h,src,(original.bmWidth-sw)/2,(original.bmHeight-sh)/2,sw,sh,SRCCOPY);
+        BitBlt(dst,0,0,w,h,src,0,0,SRCCOPY);
         SelectObject(src,a);SelectObject(dst,b);DeleteDC(src);DeleteDC(dst);
         GdiFlush();
         for(size_t i=0;i<(size_t)w*h;i++){
@@ -1222,14 +1535,14 @@ static void drawWall(void){
             DWORD blue=((p&255)*k+35*(100-k))/100;
             data[i]=0xff000000u|(red<<16)|(green<<8)|blue;
         }
-        bgImage.ulFlags=LVBKIF_SOURCE_HBITMAP|LVBKIF_STYLE_NORMAL;
+        bgImage.ulFlags=LVBKIF_SOURCE_HBITMAP|LVBKIF_STYLE_TILE;
     }else bgImage.ulFlags=LVBKIF_SOURCE_NONE;
     if(!SendMessageW(list,LVM_SETBKIMAGEW,0,(LPARAM)&bgImage)&&bgImage.hbm)DeleteObject(bgImage.hbm);
     InvalidateRect(list,NULL,TRUE);
 }
 static int popupAt(HMENU menu,int id){
     RECT r;GetWindowRect(buttons[id],&r);
-    int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTALIGN,r.right,r.bottom,0,mainWin,NULL);
+    int choice=TrackPopupMenu(menu,TPM_RETURNCMD|(id==QUICK?TPM_LEFTALIGN:TPM_RIGHTALIGN),id==QUICK?r.left:r.right,r.bottom,0,mainWin,NULL);
     DestroyMenu(menu);
     return choice;
 }
@@ -1262,7 +1575,7 @@ static void wallpaper(void){
         if(wall)DeleteObject(wall);
         wall=NULL;wallPath[0]=0;
     }else strength=levels[action-3];
-    ListView_SetTextColor(list,wall?INK:RGB(26,29,34));drawWall();storeWall();InvalidateRect(buttons[WALL],NULL,TRUE);
+    ListView_SetTextColor(list,INK);drawWall();storeWall();InvalidateRect(buttons[WALL],NULL,TRUE);
 }
 
 // Supply the directory separately from the command. Never concatenate a path into shell code.
@@ -1278,7 +1591,7 @@ static void openTerminal(BOOL powershell){
         L"-NoLogo -NoProfile -NoExit -Command \"Set-Location -LiteralPath $env:AI_SLOP_FM_UNC\"":
         L"/D /V:OFF /K pushd \"%AI_SLOP_FM_UNC%\"";
     if(FAILED(StringCchCatW(exe,CAP,powershell?L"\\WindowsPowerShell\\v1.0\\powershell.exe":L"\\cmd.exe"))||
-       FAILED(StringCchPrintfW(cmd,CAP,L"\"%s\" %s",exe,args)))return;
+       FAILED(StringCchPrintfW(cmd,CAP,L"\"%ls\" %ls",exe,args)))return;
     STARTUPINFOW si={0};PROCESS_INFORMATION pi={0};si.cb=sizeof si;
     Path prev;
     if(network){
@@ -1298,6 +1611,48 @@ static void terminalMenu(void){
     addTerminals(m);
     int action=popupAt(m,TERMINAL);
     if(action)openTerminal(action==PS_HERE);
+}
+
+#define SITE L"https://github.com/BrunoMaiaGiordano/AI-Slop-FM"
+static INT_PTR CALLBACK aboutDialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
+    (void)lp;
+    if(msg==WM_INITDIALOG){
+        BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof dark);
+        SetDlgItemTextW(dlg,701,SITE);return TRUE;
+    }
+    if(msg==WM_COMMAND&&LOWORD(wp)==701){
+        if((INT_PTR)ShellExecuteW(dlg,L"open",SITE,NULL,NULL,SW_SHOWNORMAL)<=32)warn(L"Não foi possível abrir o site.");
+        return TRUE;
+    }
+    if(msg==WM_CLOSE||(msg==WM_COMMAND&&(LOWORD(wp)==IDOK||LOWORD(wp)==IDCANCEL))){
+        EndDialog(dlg,0);return TRUE;
+    }
+    return dialogColors(msg,wp);
+}
+static void quickAccess(void){
+    HMENU menu=CreatePopupMenu();
+    static const KNOWNFOLDERID *ids[]={&FOLDERID_Desktop,&FOLDERID_Downloads,&FOLDERID_Documents,&FOLDERID_Pictures,&FOLDERID_Music,&FOLDERID_Videos};
+    static LPCWSTR names[]={L"Área de Trabalho",L"Downloads",L"Documentos",L"Imagens",L"Músicas",L"Vídeos"};
+    AppendMenuW(menu,MF_DISABLED,0,L"Acesso rápido");
+    for(size_t i=0;i<LEN(ids);i++)AppendMenuW(menu,MF_STRING,i+1,names[i]);
+    if(fcount)AppendMenuW(menu,MF_DISABLED,0,L"Fixadas");
+    for(int i=0;i<fcount;i++)AppendMenuW(menu,MF_STRING,100+i,favorites[i]);
+    int visits[6],n=0;
+    for(int i=pos-1;i>=0&&n<6;i--){
+        if(!*history[i]||!lstrcmpiW(history[i],folder))continue;
+        int j=0;while(j<n&&lstrcmpiW(history[i],history[visits[j]]))j++;
+        if(j<n)continue;
+        if(!n)AppendMenuW(menu,MF_DISABLED,0,L"Recentes nesta aba");
+        visits[n]=i;AppendMenuW(menu,MF_STRING,200+n,history[i]);n++;
+    }
+    int id=popupAt(menu,QUICK);
+    if(id>=200&&id<200+n)navigate(history[visits[id-200]],TRUE);
+    else if(id>=100&&id<100+fcount)navigate(favorites[id-100],TRUE);
+    else if(id>0&&id<=(int)LEN(ids)){
+        PWSTR p=NULL;
+        if(SUCCEEDED(SHGetKnownFolderPath(ids[id-1],0,NULL,&p))){navigate(p,TRUE);CoTaskMemFree(p);}
+        else warn(L"Pasta indisponível.");
+    }
 }
 
 static void command(int id){
@@ -1332,8 +1687,14 @@ static void command(int id){
     case TERMINAL:terminalMenu();break;
     case FAV:pin(favorite());break;
     case HIDDEN:hidden=!hidden;if(treeShown)resetTree();prefs();navigate(folder,FALSE);break;
-    case PREVIEW:preview=!preview;prefs();layout();selectPreview();break;
-    case MODE:details=!details;prefs();ListView_SetView(list,details?LV_VIEW_DETAILS:LV_VIEW_ICON);layout();break;
+    case QUICK:quickAccess();break;
+    case ABOUT:DialogBoxW(app,MAKEINTRESOURCEW(403),mainWin,aboutDialog);break;
+    case MODE:{
+        HMENU m=CreatePopupMenu();addSizes(m,TRUE);
+        RECT rc;GetWindowRect(buttons[MODE],&rc);
+        int pick=TrackPopupMenu(GetSubMenu(m,0),TPM_RETURNCMD|TPM_RIGHTALIGN,rc.right,rc.bottom,0,mainWin,NULL);
+        DestroyMenu(m);if(pick)viewCommand(pick);break;
+    }
     case MORE:{
         HMENU m=CreatePopupMenu();RECT r;GetWindowRect(buttons[MORE],&r);
         for(int i=shown;i<fcount;i++)AppendMenuW(m,MF_STRING,FIRST+i,favorites[i]);
@@ -1355,7 +1716,7 @@ static void text(HDC dc,RECT r,LPCWSTR s,COLORREF color,HFONT f,UINT flags){
     DrawTextW(dc,s,-1,&r,flags|DT_NOPREFIX|DT_END_ELLIPSIS);
 }
 static BOOL active(int id){
-    return (id==TREE_BTN&&treeShown)||(id==WALL&&wall)||(id==HIDDEN&&hidden)||(id==PREVIEW&&preview)||(id==FAV&&favorite()>=0)
+    return (id==TREE_BTN&&treeShown)||(id==WALL&&wall)||(id==HIDDEN&&hidden)||(id==FAV&&favorite()>=0)
         ||(id>=FIRST&&id-FIRST==favorite());
 }
 static void drawButton(DRAWITEMSTRUCT *d){
@@ -1381,8 +1742,15 @@ static void drawButton(DRAWITEMSTRUCT *d){
         InflateRect(&r,-1,-1);
         pill(dc,r,on?RGB(50,76,101):RGB(67,71,77),12);
     }
-    if(id==MORE||id==NEW_TAB)text(dc,r,id==MORE?L"»":L"+",INK,font,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    if(id==QUICK){
+        DrawIconEx(dc,px(5),px(4),icons[7],px(16),px(16),0,NULL,DI_NORMAL);
+        r.left=px(26);text(dc,r,L"Acesso rápido  ▾",INK,small,DT_VCENTER|DT_SINGLELINE);
+    }else if(id==MORE||id==NEW_TAB)text(dc,r,id==MORE?L"»":L"+",INK,font,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     else{
+        if(id==ABOUT){
+            int n=px(39);DrawIconEx(dc,(r.right-n)/2,(r.bottom-n)/2,logo,n,n,0,NULL,DI_NORMAL);
+            RestoreDC(dc,saved);return;
+        }
         int size=px(id>=FIRST?16:20),x=id>=FIRST?px(7):(d->rcItem.right-size)/2;
         int icon=id>=FIRST?0:id==MODE&&details?27:id==WALL?29:id==TERMINAL?31:id==TREE_BTN?30:id==SEARCH_BTN?28:id;
         if(id>=FIRST){
@@ -1395,6 +1763,12 @@ static void drawButton(DRAWITEMSTRUCT *d){
             text(dc,r,s,on?ACCENT:INK,small,DT_VCENTER|DT_SINGLELINE);
         }
         int y=(d->rcItem.bottom-size)/2;
+        if(id<=SEARCH_BTN){
+            static LPCWSTR names[]={L"",L"Voltar",L"Avançar",L"Subir",L"Início",L"Atualizar",L"Painel",L"Fixar",L"Ocultos",L"Acesso",L"Exibir",L"Fundo",L"Terminal",L"Árvore",L"Buscar"};
+
+            y=px(3);r.top=px(23);
+            text(dc,r,id==FAV&&on?L"Desfixar":names[id],d->itemState&ODS_DISABLED?MUTED:INK,small,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        }
         if(d->itemState&ODS_DISABLED)DrawStateW(dc,NULL,NULL,(LPARAM)icons[icon],0,x,y,size,size,DST_ICON|DSS_DISABLED);
         else DrawIconEx(dc,x,y,icons[icon],size,size,0,NULL,DI_NORMAL);
     }
@@ -1417,15 +1791,21 @@ static void place(int id,int x,int y,int w,int h){
 static void layout(void){
     if(!list||!tree||!tabs)return;
     RECT r;GetClientRect(mainWin,&r);int w=r.right,h=r.bottom;
-    int b=px(30),y=px(4);
-    for(int i=BACK;i<=REFRESH;i++)place(i,px(6)+(i-1)*b,y,b,b);
-    for(int i=CONTROL;i<=SEARCH_BTN;i++)place(i,w-px(6)-(SEARCH_BTN-i+1)*b,y,b,b);
+    int b=px(30),y=px(2),cell=px(55);
+    for(int i=BACK;i<=REFRESH;i++)place(i,px(3)+(i-1)*cell,y,cell,px(43));
+    int right=w-px(52);
+    for(int i=SEARCH_BTN;i>=CONTROL;i--){
+        if(i==QUICK)continue;
+        right-=cell;place(i,right,y,cell,px(43));
+    }
+    place(QUICK,px(5),px(48),px(124),px(25));
+    place(ABOUT,w-px(50),y,px(47),px(43));
     EnableWindow(buttons[BACK],pos>0);EnableWindow(buttons[FORWARD],pos<last);
     EnableWindow(buttons[TERMINAL],!!*folder);
     EnableWindow(buttons[UP],!!*folder);EnableWindow(buttons[FAV],!!*folder);
-    MoveWindow(bar,px(6)+5*b+px(14),px(10),max(1,w-14*b-px(40)),px(21),TRUE);
+    MoveWindow(bar,5*cell+px(16),px(14),max(1,w-13*cell-px(82)),px(21),TRUE);
     HDC dc=GetDC(mainWin);HFONT old=SelectObject(dc,small);
-    int x=px(7);shown=0;
+    int x=px(135);shown=0;
     for(int i=0;i<fcount;i++){
         if(!buttons[FIRST+i])makeButton(FIRST+i,favorites[i]);
         SetWindowTextW(buttons[FIRST+i],favorites[i]);tool(FIRST+i,favorites[i],FALSE);
@@ -1433,69 +1813,33 @@ static void layout(void){
         GetTextExtentPoint32W(dc,s,lstrlenW(s),&z);
         int width=min(px(175),z.cx+px(39));
         if(x+width>w-px(72))break;
-        place(FIRST+i,x,px(38),width,px(25));x+=width+px(2);shown++;
+        place(FIRST+i,x,px(48),width,px(25));x+=width+px(2);shown++;
     }
     SelectObject(dc,old);ReleaseDC(mainWin,dc);
     for(int i=shown;i<LIMIT&&buttons[FIRST+i];i++)ShowWindow(buttons[FIRST+i],SW_HIDE);
-    place(NEW_TAB,w-px(36),px(38),b,px(25));
-    if(shown<fcount)place(MORE,w-px(68),px(38),b,px(25));else ShowWindow(buttons[MORE],SW_HIDE);
-    side=preview?min(px(360),w/3):0;
+    place(NEW_TAB,w-px(36),px(48),b,px(25));
+    if(shown<fcount)place(MORE,w-px(68),px(48),b,px(25));else ShowWindow(buttons[MORE],SW_HIDE);
+
     int top=contentTop(),left=treeShown?min(px(220),w/4):0;
     if(pageCount>1){
         TabCtrl_SetItemSize(tabs,min(px(188),max(px(108),(w-px(15))/pageCount)),px(23));
-        MoveWindow(tabs,px(3),px(65),w-px(6),px(28),TRUE);
+        MoveWindow(tabs,px(3),px(75),w-px(6),px(28),TRUE);
     }
     ShowWindow(tabs,pageCount>1?SW_SHOWNA:SW_HIDE);
     if(left)MoveWindow(tree,0,top,left,max(1,h-top),TRUE);
     ShowWindow(tree,treeShown?SW_SHOWNA:SW_HIDE);
-    MoveWindow(list,left,top,max(1,w-side-left),max(1,h-top),TRUE);
-    if(wall)SetTimer(mainWin,3,125,NULL);
-    if(details)ListView_SetColumnWidth(list,0,max(px(125),w-left-side-px(284)));
+    MoveWindow(list,left,top,max(1,w-left),max(1,h-top),TRUE);
+
+    if(details)ListView_SetColumnWidth(list,0,max(px(125),w-left-px(284)));
     InvalidateRect(mainWin,NULL,TRUE);
-}
-static void pane(HDC dc,RECT r){
-    WCHAR buf[160];
-    int x=r.right-side;
-    fill(dc,(RECT){x,contentTop(),x+1,r.bottom},RGB(65,68,75));
-    r.left=x+px(16);r.right-=px(16);r.top=contentTop()+px(16);r.bottom-=px(14);
-    UINT n=ListView_GetSelectedCount(list);
-    int i=selected();
-    if(n!=1||i<0||i>=count){
-        StringCchPrintfW(buf,LEN(buf),n?L"%u selecionados":L"%u itens",n?n:(UINT)count);
-        RECT line=r;line.top=(r.top+r.bottom)/2-px(14);
-        text(dc,line,buf,INK,font,DT_CENTER|DT_SINGLELINE);line.top+=px(26);
-        text(dc,line,L"Selecione um arquivo para ver a prévia",MUTED,small,DT_CENTER|DT_WORDBREAK);
-        return;
-    }
-    Entry *e=items+i;
-    text(dc,r,e->name,INK,font,DT_SINGLELINE);
-    r.top+=px(24);
-    if(e->attr&FILE_ATTRIBUTE_DIRECTORY)copy(buf,*folder?L"Pasta":L"Unidade");
-    else StrFormatByteSizeW(e->bytes,buf,LEN(buf));
-    text(dc,r,buf,MUTED,small,DT_SINGLELINE);r.top+=px(34);
-    if(current&&*current->text)text(dc,r,current->text,INK,small,DT_WORDBREAK|DT_EDITCONTROL);
-    else if(current&&current->bmp){
-        BITMAP bm={0};GetObjectW(current->bmp,sizeof bm,&bm);
-        if(!bm.bmWidth||!bm.bmHeight)return;
-        int w=min(r.right-r.left,bm.bmWidth),h=MulDiv(w,bm.bmHeight,bm.bmWidth);
-        if(h>r.bottom-r.top){h=r.bottom-r.top;w=MulDiv(h,bm.bmWidth,bm.bmHeight);}
-        HDC src=CreateCompatibleDC(dc);HGDIOBJ old=SelectObject(src,current->bmp);
-        SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,NULL);
-        StretchBlt(dc,(r.left+r.right-w)/2,r.top,w,h,src,0,0,bm.bmWidth,bm.bmHeight,SRCCOPY);
-        SelectObject(src,old);DeleteDC(src);
-    }else{
-        DrawIconEx(dc,(r.left+r.right-px(64))/2,r.top+px(32),icons[e->icon],px(64),px(64),0,NULL,DI_NORMAL);
-        if(current){r.top+=px(112);text(dc,r,L"Prévia indisponível",MUTED,small,DT_CENTER|DT_SINGLELINE);}
-    }
 }
 static void paint(void){
     PAINTSTRUCT ps;HDC dc=BeginPaint(mainWin,&ps);
     RECT r;GetClientRect(mainWin,&r);
-    int m=px(6)+5*px(30)+px(3);
-    pill(dc,(RECT){m,px(5),r.right-m-4*px(30),px(34)},FIELD,28);
-    if(!fcount)text(dc,(RECT){px(16),px(41),r.right,px(65)},L"Ctrl+D para adicionar uma pasta aos favoritos",MUTED,small,DT_SINGLELINE);
-    fill(dc,(RECT){0,px(65),r.right,px(66)},RGB(65,68,75));
-    if(side)pane(dc,r);
+    pill(dc,(RECT){px(6)+5*px(55),px(8),r.right-px(56)-8*px(55),px(39)},FIELD,28);
+    if(!fcount)text(dc,(RECT){px(140),px(51),r.right,px(75)},L"Ctrl+D para adicionar uma pasta aos favoritos",MUTED,small,DT_SINGLELINE);
+    fill(dc,(RECT){0,px(75),r.right,px(76)},RGB(65,68,75));
+
     EndPaint(mainWin,&ps);
 }
 static void display(LVITEMW *v){
@@ -1520,7 +1864,7 @@ static LRESULT notify(NMHDR *hdr){
     LVITEMW *v=&((NMLVDISPINFOW*)hdr)->item;
     switch(hdr->code){
     case LVN_GETDISPINFOW:display(v);break;
-    case LVN_ITEMCHANGED:case LVN_ODSTATECHANGED:selectPreview();break;
+    case LVN_ITEMCHANGED:case LVN_ODSTATECHANGED:break;
     case LVN_BEGINDRAG:startDrag();break;
     case NM_DBLCLK:
         if(a->iItem>=0&&a->iItem<count){
@@ -1552,7 +1896,7 @@ static LRESULT notify(NMHDR *hdr){
         if(d->nmcd.dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW;
         if(d->nmcd.dwDrawStage==CDDS_ITEMPREPAINT&&d->nmcd.dwItemSpec<(DWORD_PTR)count)
             d->clrText=(items[d->nmcd.dwItemSpec].attr&FILE_ATTRIBUTE_HIDDEN)?
-                (wall?MUTED:RGB(86,93,104)):(wall?INK:RGB(26,29,34));
+                (MUTED):(INK);
         return CDRF_DODEFAULT;}
     }
     return 0;
@@ -1595,7 +1939,7 @@ static BOOL keys(MSG *msg){
     }
     if((ctrl&&k=='L')||(alt&&k=='D')){SetFocus(bar);SendMessageW(bar,EM_SETSEL,0,-1);return TRUE;}
     if(alt&&(k==VK_LEFT||k==VK_RIGHT||k==VK_UP||k=='P')){
-        command(k==VK_LEFT?BACK:k==VK_RIGHT?FORWARD:k==VK_UP?UP:PREVIEW);return TRUE;
+        command(k==VK_LEFT?BACK:k==VK_RIGHT?FORWARD:k==VK_UP?UP:QUICK);return TRUE;
     }
     if(GetFocus()==bar){
         if(k==VK_RETURN)typed();
@@ -1603,9 +1947,12 @@ static BOOL keys(MSG *msg){
         else return FALSE;
         return TRUE;
     }
+    if(ctrl&&GetKeyState(VK_SHIFT)<0&&k>='1'&&k<='4'){
+        const int levels[]={9,5,2,0};sizeView(list,levels[k-'1']);return TRUE;
+    }
     if(ctrl&&k=='D')command(FAV);
     else if(ctrl&&k=='H')command(HIDDEN);
-    else if(ctrl&&k=='1')command(MODE);
+    else if(ctrl&&k=='1')viewCommand(details?SIZE_BASE+zoom:SHOW_DETAILS);
     else if(k==VK_F5)command(REFRESH);
     else if(k==VK_BACK)command(UP);
     else if(k==VK_F2)renameItem();
@@ -1638,9 +1985,10 @@ static void init(void){
     BOOL dark=TRUE;
     if(FAILED(DwmSetWindowAttribute(mainWin,20,&dark,sizeof dark)))
         DwmSetWindowAttribute(mainWin,19,&dark,sizeof dark);
+    logo=LoadImageW(app,MAKEINTRESOURCEW(10),IMAGE_ICON,px(40),px(40),0);
     loadPrefs();loadWall();
     tip=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,NULL,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,0,0,0,0,mainWin,NULL,app,NULL);
-    for(int i=1;i<=MORE;i++)makeButton(i,labels[i]);
+    for(int i=1;i<=ABOUT;i++)makeButton(i,labels[i]);
     bar=CreateWindowW(L"EDIT",NULL,WS_VISIBLE|WS_CHILD|ES_AUTOHSCROLL,0,0,0,0,mainWin,NULL,app,NULL);
     SendMessageW(bar,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(bar,EM_LIMITTEXT,CAP-1,0);
     SHAutoComplete(bar,SHACF_FILESYS_DIRS);
@@ -1655,34 +2003,30 @@ static void init(void){
     SendMessageW(tree,WM_SETFONT,(WPARAM)small,TRUE);
     treeImages=images(px(16));TreeView_SetImageList(tree,treeImages,TVSIL_NORMAL);
     TreeView_SetBkColor(tree,BG);TreeView_SetTextColor(tree,INK);TreeView_SetItemHeight(tree,px(23));
-    SetWindowTheme(list,L"Explorer",NULL);
+    SetWindowTheme(list,L"DarkMode_Explorer",NULL);
     ListView_SetBkColor(list,SURFACE);
-    ListView_SetTextColor(list,wall?INK:RGB(26,29,34));
+    ListView_SetTextColor(list,INK);
     ListView_SetTextBkColor(list,CLR_NONE);
     ListView_SetExtendedListViewStyle(list,LVS_EX_DOUBLEBUFFER|LVS_EX_FULLROWSELECT|LVS_EX_LABELTIP);
-    thumbEdge=min(192,px(100));
+    thumbEdge=min(256,px(edges[zoom]));
+    SetWindowSubclass(list,zoomProc,2,0);
     ListView_SetImageList(list,images(thumbEdge),LVSIL_NORMAL);
     ListView_SetImageList(list,images(px(16)),LVSIL_SMALL);
-    ListView_SetIconSpacing(list,px(144),thumbEdge+px(52));
+    ListView_SetIconSpacing(list,max(px(104),thumbEdge+px(38)),thumbEdge+px(52));
     LPCWSTR names[]={L"Nome",L"Tamanho",L"Modificado"};
     for(int i=0;i<3;i++){
         LVCOLUMNW col={0};col.mask=LVCF_TEXT|LVCF_WIDTH|LVCF_SUBITEM;
         col.pszText=(WCHAR*)names[i];col.cx=px(i==1?96:158);col.iSubItem=i;
         ListView_InsertColumn(list,i,&col);
     }
-    SetWindowTheme(ListView_GetHeader(list),L"Explorer",NULL);
-    InitializeCriticalSection(&lock);
-    wake=CreateEventW(NULL,FALSE,FALSE,NULL);
-    if(wake){
-        uintptr_t th=_beginthreadex(NULL,0,worker,NULL,0,NULL);
-        if(th)CloseHandle((HANDLE)th);else{CloseHandle(wake);wake=NULL;}
-    }
+    SetWindowTheme(ListView_GetHeader(list),L"DarkMode_Explorer",NULL);
+    if(wall)drawWall();
     SetTimer(mainWin,2,750,NULL);
 }
 static LRESULT CALLBACK window(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
     case WM_CREATE:mainWin=w;init();return list&&bar&&tree&&tabs?0:-1;
-    case WM_GETMINMAXINFO:((MINMAXINFO*)lp)->ptMinTrackSize=(POINT){px(610),px(390)};return 0;
+    case WM_GETMINMAXINFO:((MINMAXINFO*)lp)->ptMinTrackSize=(POINT){px(990),px(390)};return 0;
     case WM_SIZE:if(wp!=SIZE_MINIMIZED)layout();return 0;
     case WM_DRAWITEM:case WM_MEASUREITEM:case WM_INITMENUPOPUP:case WM_MENUCHAR:{
         if(cm3){LRESULT out=0;if(IContextMenu3_HandleMenuMsg2(cm3,msg,wp,lp,&out)==S_OK)return out;}
@@ -1691,30 +2035,27 @@ static LRESULT CALLBACK window(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         break;}
     case WM_COMMAND:if(HIWORD(wp)==BN_CLICKED&&LOWORD(wp)>0)command(LOWORD(wp));return 0;
     case WM_CONTEXTMENU:context((HWND)wp,(POINT){GET_X_LPARAM(lp),GET_Y_LPARAM(lp)});return 0;
+    case WM_MOUSEWHEEL:
+        if(GET_KEYSTATE_WPARAM(wp)&MK_CONTROL)return SendMessageW(list,msg,wp,lp);
+        break;
     case WM_XBUTTONUP:command(GET_XBUTTON_WPARAM(wp)==XBUTTON1?BACK:FORWARD);return TRUE;
     case WM_NOTIFY:return notify((NMHDR*)lp);
     case WM_PAINT:paint();return 0;
     case WM_CTLCOLOREDIT:if((HWND)lp==bar){SetTextColor((HDC)wp,INK);SetBkColor((HDC)wp,FIELD);return (LRESULT)field;}break;
     case GRID_NEXT:dispatchThumb();return 0;
-    case GRID_DONE:installThumb((Thumb*)lp);return 0;
+    case GRID_DONE:if(((Thumb*)lp)->searchHit)installResult((Thumb*)lp);else installThumb((Thumb*)lp);return 0;
     case WM_TIMER:
-        if(wp==3)drawWall();
-        if(wp==1){KillTimer(w,1);requestPreview();}
+
+
         if(wp==2&&!modal&&GetFocus()!=bar&&!(GetKeyState(VK_LBUTTON)&0x8000)&&!ListView_GetEditControl(list)&&watch!=INVALID_HANDLE_VALUE&&WaitForSingleObject(watch,0)==WAIT_OBJECT_0){
             unbind();PostMessageW(w,RELOAD,0,0);
         }
         return 0;
-    case READY:{
-        Job *j=(Job*)lp;
-        if(j->id==serial){freeJob(current);current=j;invalidatePane();}
-        else freeJob(j);
-        return 0;}
     case RELOAD:if(!modal)command(REFRESH);return 0;
     case WM_CLOSE:if(modal)return 0;closing=TRUE;unbind();DestroyWindow(w);return 0;
     case WM_DESTROY:
         if(wall)DeleteObject(wall);
-        if(wake){EnterCriticalSection(&lock);freeJob(pending);pending=NULL;LeaveCriticalSection(&lock);SetEvent(wake);}
-        freeJob(current);current=NULL;PostQuitMessage(0);return 0;
+PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(w,msg,wp,lp);
 }
@@ -1724,7 +2065,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR args,int show){
     INITCOMMONCONTROLSEX cc={sizeof cc,ICC_WIN95_CLASSES};InitCommonControlsEx(&cc);
     bg=CreateSolidBrush(BG);field=CreateSolidBrush(FIELD);
     WNDCLASSW c={0};c.hInstance=app;c.lpfnWndProc=window;c.lpszClassName=L"AI_Slop_FMMain";
-    c.hCursor=LoadCursorW(NULL,IDC_ARROW);c.hIcon=LoadIconW(app,MAKEINTRESOURCEW(100));c.hbrBackground=bg;
+    c.hCursor=LoadCursorW(NULL,IDC_ARROW);c.hIcon=LoadIconW(app,MAKEINTRESOURCEW(10));c.hbrBackground=bg;
     if(!RegisterClassW(&c))return 2;
     HWND w=CreateWindowW(c.lpszClassName,L"AI Slop FM",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
         CW_USEDEFAULT,CW_USEDEFAULT,1060,690,NULL,NULL,app,NULL);
@@ -1740,7 +2081,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR args,int show){
     }
     for(int i=0;i<pageCount;i++){free(pages[i]->selection);free(pages[i]);}
     free(pages);ImageList_Destroy(treeImages);
-    free(items);DeleteObject(field);DeleteObject(bg);DeleteObject(font);DeleteObject(small);
+    DestroyIcon(logo);free(items);DeleteObject(field);DeleteObject(bg);DeleteObject(font);DeleteObject(small);
     for(int i=0;i<32;i++)if(icons[i])DestroyIcon(icons[i]);
     OleUninitialize();return 0;
 }
